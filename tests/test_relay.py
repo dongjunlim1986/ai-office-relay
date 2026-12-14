@@ -1,0 +1,129 @@
+import os
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+import main as relay
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(tmp_path, monkeypatch):
+    state_file = tmp_path / "relay_state.json"
+    monkeypatch.setenv("RELAY_STATE_PATH", str(state_file))
+    monkeypatch.setenv("RELAY_SHARED_KEY", "test-shared-key-32-chars-minimum-len")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
+    monkeypatch.setenv("ALLOWED_EMAILS", "owner@example.com")
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", "100")
+    relay._RATE_BUCKETS.clear()
+    yield
+
+
+client = TestClient(relay.app)
+API_HEADERS = {"X-API-Key": "test-shared-key-32-chars-minimum-len"}
+
+
+def test_auth_required_and_api_key_works():
+    r = client.get("/api/muse-chat/pending")
+    assert r.status_code == 401
+
+    r_bad = client.get("/api/muse-chat/pending", headers={"X-API-Key": "wrong-key"})
+    assert r_bad.status_code == 401
+
+    r_ok = client.get("/api/muse-chat/pending", headers=API_HEADERS)
+    assert r_ok.status_code == 200
+    assert r_ok.json()["items"] == []
+
+
+def test_google_login_issues_24h_session_token():
+    mock_info = {
+        "email": "owner@example.com",
+        "email_verified": True,
+        "name": "Dongjun",
+        "picture": "https://example.com/p.png",
+    }
+    with patch("main.google_id_token.verify_oauth2_token", return_value=mock_info):
+        res = client.post("/api/auth/google", json={"id_token": "fake-google-token"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["expires_in"] == 86400
+    token = data["token"]
+
+    feed_res = client.get("/api/agent-chat/feed", headers={"Authorization": f"Bearer {token}"})
+    assert feed_res.status_code == 200
+
+    # Disallowed email -> 403
+    with patch("main.google_id_token.verify_oauth2_token", return_value={**mock_info, "email": "stranger@example.com"}):
+        res_403 = client.post("/api/auth/google", json={"id_token": "fake"})
+    assert res_403.status_code == 403
+
+
+def test_meeting_turns_out_of_range_returns_422():
+    r0 = client.post("/api/muse-chat/send", json={"message": "hi", "meeting_turns": 0}, headers=API_HEADERS)
+    assert r0.status_code == 422
+
+    r11 = client.post("/api/muse-chat/send", json={"message": "hi", "meeting_turns": 11}, headers=API_HEADERS)
+    assert r11.status_code == 422
+
+
+def test_auto_meeting_4_turns_and_duplicate_reply_guard():
+    # Turn 1: starts as agent-room (Muse)
+    r1 = client.post(
+        "/api/muse-chat/send",
+        json={"message": "이번 주 마케팅 전략", "meeting_turns": 4},
+        headers=API_HEADERS,
+    )
+    assert r1.status_code == 200
+    t1 = r1.json()["item"]
+    assert t1["source"] == "agent-room"
+    assert t1["turn_index"] == 1
+    assert t1["max_turns"] == 4
+    assert t1["turns_left"] == 3
+    assert t1["message"].startswith("[자동 회의 1/4]")
+
+    # Reply to Turn 1 -> queues Turn 2 for pickle
+    rep1 = client.post("/api/muse-chat/reply", json={"id": t1["id"], "reply": "뮤즈 1안입니다."}, headers=API_HEADERS)
+    assert rep1.status_code == 200
+    t2 = rep1.json()["next_item"]
+    assert t2 is not None
+    assert t2["source"] == "pickle"
+    assert t2["turn_index"] == 2
+    assert t2["turns_left"] == 2
+    assert "[자동 회의 2/4]" in t2["message"]
+    assert "뮤즈 1안입니다." in t2["message"]
+
+    # Duplicate reply on Turn 1 must NOT create another Turn 2
+    dup1 = client.post("/api/muse-chat/reply", json={"id": t1["id"], "reply": "중복 답변"}, headers=API_HEADERS)
+    assert dup1.status_code == 200
+    assert dup1.json()["duplicate"] is True
+    assert dup1.json()["next_item"] is None
+
+    # Reply Turn 2 (pickle) -> queues Turn 3 (agent-room)
+    rep2 = client.post("/api/muse-chat/reply", json={"id": t2["id"], "reply": "피클 2안입니다."}, headers=API_HEADERS)
+    t3 = rep2.json()["next_item"]
+    assert t3["source"] == "agent-room"
+    assert t3["turn_index"] == 3
+    assert t3["turns_left"] == 1
+
+    # Reply Turn 3 (agent-room) -> queues Turn 4 (pickle)
+    rep3 = client.post("/api/muse-chat/reply", json={"id": t3["id"], "reply": "뮤즈 3안입니다."}, headers=API_HEADERS)
+    t4 = rep3.json()["next_item"]
+    assert t4["source"] == "pickle"
+    assert t4["turn_index"] == 4
+    assert t4["turns_left"] == 0
+
+    # Reply Turn 4 -> meeting ends (next_item is None)
+    rep4 = client.post("/api/muse-chat/reply", json={"id": t4["id"], "reply": "피클 최종안입니다."}, headers=API_HEADERS)
+    assert rep4.json()["next_item"] is None
+
+    feed = client.get("/api/agent-chat/feed", headers=API_HEADERS).json()["items"]
+    assert len(feed) == 4
+    assert all(x["status"] == "done" for x in feed)
+
+
+def test_rate_limit_returns_429(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MIN", "3")
+    relay._RATE_BUCKETS.clear()
+    for _ in range(3):
+        assert client.get("/api/muse-chat/pending", headers=API_HEADERS).status_code == 200
+    assert client.get("/api/muse-chat/pending", headers=API_HEADERS).status_code == 429
