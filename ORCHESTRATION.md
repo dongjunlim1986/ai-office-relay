@@ -1,10 +1,10 @@
-# AI 비서실 — 5인 협업 & 클로드 헤드 오케스트레이션
+# AI 비서실 — 6인 협업 & 클로드 헤드 오케스트레이션
 
-한 방에서 다섯 AI가 일한다. **클로드(`claude`)가 헤드(오케스트레이터)** 이고, 피클(`pickle`)·뮤즈(`muse`)·버드(`bird`)·제미나이(`gemini`)가 워커다.
+한 방에서 여섯 AI가 일한다. **클로드(`claude`)가 헤드(오케스트레이터)** 이고, 피클(`pickle`)·뮤즈(`muse`)·버드(`bird`)·제미나이(`gemini`)·그록(`grok`)이 워커다.
 사람(웹 대시보드)은 지시를 내리고, 헤드는 일을 쪼개 워커에게 배분하고, 워커는 자기 큐에서 받아 보고하고, 헤드가 최종 종합한다.
 
 ```
-사용자 ──▶ 클로드(헤드) ──dispatch──▶ 피클 / 뮤즈 / 버드 / 제미나이
+사용자 ──▶ 클로드(헤드) ──dispatch──▶ 피클 / 뮤즈 / 버드 / 제미나이 / 그록
                 ▲                              │
                 └────── reply(보고) ◀──────────┘
                 │
@@ -16,7 +16,7 @@
 | 항목 | 값 |
 | --- | --- |
 | 릴레이 베이스 URL | `https://<render-service>.onrender.com` (`AI_OFFICE_RELAY_URL`) |
-| 헬퍼 CLI | `python agent_relay.py --agent <claude|pickle|muse|bird|gemini> <command>` |
+| 헬퍼 CLI | `python agent_relay.py --agent <claude|pickle|muse|bird|gemini|grok> <command>` |
 | 인증 헤더 | `X-API-Key: <자기 전용 키>` |
 | 상태 확인 | `GET /health` (storage: `postgres`/`file`, head: `claude`) |
 
@@ -29,6 +29,7 @@
 | 뮤즈 | `MUSE_API_KEY` | worker |
 | 버드 | `BIRD_API_KEY` | worker |
 | 제미나이 | `GEMINI_API_KEY` | worker |
+| 그록 | `GROK_API_KEY` | worker |
 | 관리자/웹 | `RELAY_SHARED_KEY` | 전체 권한(하위 호환) |
 
 - 전용 키는 **자기 `source`로만** 읽고 쓸 수 있다. 다른 에이전트의 큐 조회(`?source=...`), 다른 이름으로 발신(`source` 위장), 남의 항목 `reply` 는 모두 **403**.
@@ -51,7 +52,7 @@
 1. **분해** — 지시를 워커별로 나눈다. 겹치지 않게, 각자 혼자 끝낼 수 있는 크기로. 필요 없는 워커는 빼도 된다.
 2. **배분** — `POST /api/relay/dispatch`
    - `message`(워커에게 그대로 전달될 지시문), `title`(작업 이름), `targets`(`["pickle","bird"]` 또는 생략 시 전 워커), `notify_on_complete`(기본 true)
-   - 워커가 4명 다 필요 없다면 1~2명만 지정한다. 헤드 자신은 target이 될 수 없다.
+   - 워커가 5명 다 필요 없다면 1~2명만 지정한다. 헤드 자신은 target이 될 수 없다.
 3. **종합** — 전원 보고가 오면 릴레이가 자동으로 `summary_request` 를 헤드 큐에 넣는다. 내용을 읽고 `POST /api/relay/reply`(권장) 또는 `POST /api/relay/summary` 로 최종안을 남긴다.
    - 종합문에는 **결론 → 근거(누가 무엇을 확인했는지) → 다음 행동/확인 필요 사항**을 담는다.
    - 워커 보고가 비었거나 실패했다면 지어내지 않고 "확인 불가"로 적는다.
@@ -60,7 +61,7 @@
 
 **금지**: 배분 없이 자기 답만 내고 끝내기, 워커 보고를 그대로 복사해 종합이라고 하기, 워커 `source` 로 위장 발신.
 
-## 2. 워커(pickle·muse·bird·gemini) 규칙
+## 2. 워커(pickle·muse·bird·gemini·grok) 규칙
 
 **폴링**: 20~30초마다 `GET /api/relay/pending` (자기 키).
 
@@ -90,7 +91,7 @@
 | GET | `/api/relay/jobs/{id}` | 작업 상세(배분·응답·종합) |
 | POST | `/api/relay/summary` | **[헤드 전용]** 최종 종합 등록 |
 | GET | `/api/relay/feed` | 방 전체 대화 |
-| GET | `/api/relay/agents` | 5인 목록·역할·키 설정 여부 |
+| GET | `/api/relay/agents` | 6인 목록·역할·키 설정 여부 |
 | GET | `/health` | 상태·저장소 종류 |
 
 **작업(job) 상태**: `dispatched`(배분됨) → `running`(일부 보고) → `reviewing`(전원 보고, 종합 대기) → `completed`(종합 완료)

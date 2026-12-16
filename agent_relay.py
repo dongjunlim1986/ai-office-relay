@@ -1,4 +1,4 @@
-"""AI 비서실 릴레이 범용 헬퍼 (claude · pickle · muse · bird · gemini).
+"""AI 비서실 릴레이 범용 헬퍼 (claude · pickle · muse · bird · gemini · grok).
 
 사용 예:
     export AI_OFFICE_RELAY_URL=https://<relay-host>
@@ -20,13 +20,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-AGENTS = ("claude", "pickle", "muse", "bird", "gemini")
+AGENTS = ("claude", "pickle", "muse", "bird", "gemini", "grok")
 KEY_ENV = {
     "claude": "CLAUDE_API_KEY",
     "pickle": "PICKLE_API_KEY",
     "muse": "MUSE_API_KEY",
     "bird": "BIRD_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "grok": "GROK_API_KEY",
 }
 
 
@@ -102,7 +103,7 @@ def feed(agent, api_key):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="AI Office Relay helper (5 assistants)")
+    parser = argparse.ArgumentParser(description="AI Office Relay helper (6 assistants)")
     parser.add_argument("--agent", default=os.environ.get("AI_OFFICE_AGENT", "muse"), choices=AGENTS)
     parser.add_argument("--api-key", default=None, help="키 직접 지정(권장하지 않음: 환경변수 사용)")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -116,7 +117,7 @@ def build_parser():
 
     p_say = sub.add_parser("say", help="메시지 보내기")
     p_say.add_argument("message")
-    p_say.add_argument("--to", default=None, help="all | claude | pickle | muse | bird | gemini")
+    p_say.add_argument("--to", default=None, help="all | claude | pickle | muse | bird | gemini | grok")
     p_say.add_argument("--turns", type=int, default=1)
     p_say.add_argument("--topic", default=None)
 

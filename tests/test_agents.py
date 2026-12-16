@@ -1,7 +1,7 @@
-"""Tests for the 5-assistant room (claude head + pickle / muse / bird / gemini).
+"""Tests for the 6-assistant room (claude head + pickle / muse / bird / gemini / grok).
 
-Covers: all five agents, per-AI key + source isolation, broadcast,
-5-way meeting rotation, head orchestration (dispatch -> worker reports ->
+Covers: all six agents, per-AI key + source isolation, broadcast,
+6-way meeting rotation, head orchestration (dispatch -> worker reports ->
 head summary), and PostgreSQL/file storage fallback (items + jobs).
 """
 import json
@@ -23,6 +23,7 @@ KEYS = {
     "muse": "muse-agent-key-0001",
     "bird": "bird-agent-key-0001",
     "gemini": "gemini-agent-key-0001",
+    "grok": "grok-agent-key-0001",
 }
 
 
@@ -52,19 +53,20 @@ def _send(source=None, message="안녕", turns=1, headers=None, path="/api/relay
     return client.post(path, json=payload, headers=headers or SHARED_HEADERS)
 
 
-# --- 1. Five agents ----------------------------------------------------------
-def test_five_agents_are_listed_with_head_role():
+# --- 1. Six agents ----------------------------------------------------------
+def test_six_agents_are_listed_with_head_role():
     data = client.get("/api/relay/agents", headers=SHARED_HEADERS).json()
     assert data["head"] == "claude"
-    assert [a["id"] for a in data["agents"]] == ["claude", "pickle", "muse", "bird", "gemini"]
+    assert [a["id"] for a in data["agents"]] == ["claude", "pickle", "muse", "bird", "gemini", "grok"]
     roles = {a["id"]: a["role"] for a in data["agents"]}
     assert roles["claude"] == "head"
-    assert all(roles[a] == "worker" for a in ("pickle", "muse", "bird", "gemini"))
+    assert all(roles[a] == "worker" for a in ("pickle", "muse", "bird", "gemini", "grok"))
+    assert data["meeting_order"] == ["muse", "pickle", "bird", "gemini", "grok", "claude"]
     assert all(a["key_configured"] is False for a in data["agents"])
 
 
-def test_bird_and_gemini_receive_and_reply():
-    for agent in ("bird", "gemini"):
+def test_bird_gemini_and_grok_receive_and_reply():
+    for agent in ("bird", "gemini", "grok"):
         item = _send(agent, f"{agent} 지시").json()["item"]
         assert item["source"] == agent
         assert client.get(f"/api/relay/pending?source={agent}", headers=SHARED_HEADERS).json()["count"] == 1
@@ -72,7 +74,11 @@ def test_bird_and_gemini_receive_and_reply():
         assert rep.status_code == 200
 
     feed = client.get("/api/relay/feed", headers=SHARED_HEADERS).json()["items"]
-    assert [(x["source"], x["reply"]) for x in feed] == [("bird", "bird 답변"), ("gemini", "gemini 답변")]
+    assert [(x["source"], x["reply"]) for x in feed] == [
+        ("bird", "bird 답변"),
+        ("gemini", "gemini 답변"),
+        ("grok", "grok 답변"),
+    ]
 
 
 def test_legacy_source_aliases_map_to_muse():
@@ -95,7 +101,7 @@ def test_post_pending_body_variant_works():
 
 
 # --- 2. Per-AI key + source isolation ---------------------------------------
-def test_five_dedicated_keys_are_bound_to_their_own_source(monkeypatch):
+def test_six_dedicated_keys_are_bound_to_their_own_source(monkeypatch):
     for agent, key in KEYS.items():
         monkeypatch.setenv(relay.AGENT_KEY_ENVS[agent], key)
 
@@ -131,6 +137,20 @@ def test_five_dedicated_keys_are_bound_to_their_own_source(monkeypatch):
     assert r.status_code == 200
     assert all(x["source"] == "bird" for x in r.json()["items"])
 
+    # Key env map covers every agent, including GROK_API_KEY
+    assert relay.AGENT_KEY_ENVS["grok"] == "GROK_API_KEY"
+    assert client.get("/api/relay/agents", headers=SHARED_HEADERS).json()["agents"][-1]["key_configured"] is True
+
+    # grok key isolation: own queue only, no impersonation, no hijack
+    grok_pending = client.get("/api/relay/pending", headers=_h("grok")).json()
+    assert grok_pending["source"] == "grok"
+    assert client.get("/api/relay/pending?source=gemini", headers=_h("grok")).status_code == 403
+    assert client.get("/api/relay/pending?source=all", headers=_h("grok")).status_code == 403
+    assert client.post("/api/relay/send", json={"message": "위장", "source": "gemini"}, headers=_h("grok")).status_code == 403
+    gemini_item = client.get("/api/relay/pending", headers=_h("gemini")).json()["items"][0]
+    assert client.post("/api/relay/reply", json={"id": gemini_item["id"], "reply": "가로채기"}, headers=_h("grok")).status_code == 403
+    assert client.post("/api/relay/send", json={"message": "그록 발신"}, headers=_h("grok")).json()["item"]["source"] == "grok"
+
     # Unknown key 401, shared key keeps full access
     assert client.get("/api/relay/pending", headers={"X-API-Key": "nope"}).status_code == 401
     assert client.get("/api/relay/pending?source=muse", headers=SHARED_HEADERS).status_code == 200
@@ -140,16 +160,16 @@ def test_five_dedicated_keys_are_bound_to_their_own_source(monkeypatch):
 # --- 3. Broadcast and meeting -----------------------------------------------
 def test_broadcast_all_creates_one_item_per_agent():
     items = _send("all", "다들 봐주세요").json()["items"]
-    assert len(items) == 5
-    assert sorted(x["source"] for x in items) == ["bird", "claude", "gemini", "muse", "pickle"]
+    assert len(items) == 6
+    assert sorted(x["source"] for x in items) == ["bird", "claude", "gemini", "grok", "muse", "pickle"]
     assert len({x["batch_id"] for x in items}) == 1
     assert all(x["participants"] == list(relay.AGENTS) for x in items)
 
 
-def test_five_agent_meeting_rotation_closes_with_head():
-    t1 = _send(message="연말 정산 점검", turns=5).json()["item"]
+def test_six_agent_meeting_rotation_closes_with_head():
+    t1 = _send(message="연말 정산 점검", turns=6).json()["item"]
     assert t1["source"] == "muse"
-    assert t1["participants"] == ["muse", "pickle", "bird", "gemini", "claude"]
+    assert t1["participants"] == ["muse", "pickle", "bird", "gemini", "grok", "claude"]
 
     order = [t1["source"]]
     current = t1
@@ -161,16 +181,18 @@ def test_five_agent_meeting_rotation_closes_with_head():
         order.append(nxt["source"])
         current = nxt
 
-    assert order == ["muse", "pickle", "bird", "gemini", "claude"]
+    assert order == ["muse", "pickle", "bird", "gemini", "grok", "claude"]
     feed = client.get("/api/relay/feed", headers=SHARED_HEADERS).json()["items"]
-    assert len(feed) == 5
+    assert len(feed) == 6
     assert all(x["status"] == "done" for x in feed)
 
 
 def test_worker_key_cannot_take_another_agents_meeting_turn(monkeypatch):
     monkeypatch.setenv("PICKLE_API_KEY", KEYS["pickle"])
-    t1 = _send(message="회의", turns=5).json()["item"]  # muse's turn
+    monkeypatch.setenv("GROK_API_KEY", KEYS["grok"])
+    t1 = _send(message="회의", turns=6).json()["item"]  # muse's turn
     assert client.post("/api/relay/reply", json={"id": t1["id"], "reply": "끼어들기"}, headers=_h("pickle")).status_code == 403
+    assert client.post("/api/relay/reply", json={"id": t1["id"], "reply": "끼어들기"}, headers=_h("grok")).status_code == 403
 
 
 # --- 4. Head orchestration: dispatch -> reports -> summary ------------------
@@ -248,7 +270,7 @@ def test_head_dispatch_workers_report_and_head_summarizes(monkeypatch):
 def test_dispatch_defaults_to_all_workers_and_summary_endpoint():
     res = _dispatch(headers=SHARED_HEADERS)  # no targets -> every worker
     job = res.json()["job"]
-    assert job["targets"] == ["pickle", "muse", "bird", "gemini"]
+    assert job["targets"] == ["pickle", "muse", "bird", "gemini", "grok"]
 
     # assigned_to is accepted as an alias for targets
     res2 = _dispatch(assigned_to=["gemini"], headers=SHARED_HEADERS)
@@ -260,12 +282,12 @@ def test_dispatch_defaults_to_all_workers_and_summary_endpoint():
     # Head closes the job through the explicit summary endpoint
     r = client.post(
         "/api/relay/summary",
-        json={"job_id": job["id"], "summary": "종합: 네 명 보고 취합 완료"},
+        json={"job_id": job["id"], "summary": "종합: 다섯 명 보고 취합 완료"},
         headers=SHARED_HEADERS,
     )
     assert r.status_code == 200
     assert r.json()["job"]["status"] == "completed"
-    assert r.json()["job"]["summary"] == "종합: 네 명 보고 취합 완료"
+    assert r.json()["job"]["summary"] == "종합: 다섯 명 보고 취합 완료"
 
     feed = client.get("/api/relay/feed", headers=SHARED_HEADERS).json()["items"]
     summary_items = [x for x in feed if x["kind"] == "summary"]
@@ -275,9 +297,65 @@ def test_dispatch_defaults_to_all_workers_and_summary_endpoint():
 
 def test_worker_cannot_post_summary(monkeypatch):
     monkeypatch.setenv("PICKLE_API_KEY", KEYS["pickle"])
+    monkeypatch.setenv("GROK_API_KEY", KEYS["grok"])
     job = _dispatch(["pickle"], headers=SHARED_HEADERS).json()["job"]
     r = client.post("/api/relay/summary", json={"job_id": job["id"], "summary": "월권"}, headers=_h("pickle"))
     assert r.status_code == 403
+    r_grok = client.post("/api/relay/summary", json={"job_id": job["id"], "summary": "월권"}, headers=_h("grok"))
+    assert r_grok.status_code == 403
+
+
+def test_grok_worker_joins_head_orchestration(monkeypatch):
+    for agent, key in KEYS.items():
+        monkeypatch.setenv(relay.AGENT_KEY_ENVS[agent], key)
+
+    # A worker key (grok) cannot orchestrate
+    assert _dispatch(["muse"], headers=_h("grok")).status_code == 403
+
+    res = _dispatch(["gemini", "grok", "pickle"], headers=_h("claude"))
+    assert res.status_code == 200
+    job = res.json()["job"]
+    assert job["targets"] == ["gemini", "grok", "pickle"]
+    assert [t["agent"] for t in job["tasks"]] == ["gemini", "grok", "pickle"]
+
+    grok_task = client.get("/api/relay/pending", headers=_h("grok")).json()["items"][0]
+    assert grok_task["job_id"] == job["id"]
+    assert grok_task["kind"] == "task"
+    # Untargeted workers (muse, bird) get nothing
+    assert client.get("/api/relay/pending", headers=_h("muse")).json()["count"] == 0
+    assert client.get("/api/relay/pending", headers=_h("bird")).json()["count"] == 0
+
+    for agent, reply in (("gemini", "제미나이 보고"), ("pickle", "피클 보고")):
+        task = client.get("/api/relay/pending", headers=_h(agent)).json()["items"][0]
+        r = client.post("/api/relay/reply", json={"id": task["id"], "reply": reply}, headers=_h(agent))
+        assert r.status_code == 200
+        assert r.json()["job"]["status"] == "running"
+
+    # grok reports last -> job reviewing + summary request to claude
+    last = client.post(
+        "/api/relay/reply",
+        json={"id": grok_task["id"], "reply": "그록 보고: 최신 조건 확인"},
+        headers=_h("grok"),
+    )
+    assert last.status_code == 200
+    assert last.json()["job"]["status"] == "reviewing"
+    req_item = last.json()["next_item"]
+    assert req_item["kind"] == "summary_request"
+    assert req_item["source"] == "claude"
+    assert "그록 보고: 최신 조건 확인" in req_item["message"]
+    assert "[그록]" in req_item["message"]
+
+    final = client.post(
+        "/api/relay/reply",
+        json={"id": req_item["id"], "reply": "최종 종합: 세 워커 보고 반영"},
+        headers=_h("claude"),
+    )
+    assert final.status_code == 200
+    assert final.json()["job"]["status"] == "completed"
+    assert final.json()["job"]["summarized_by"] == "claude"
+    stored = client.get(f"/api/relay/jobs/{job['id']}", headers=_h("grok")).json()["job"]
+    assert stored["tasks"][1]["agent"] == "grok"
+    assert stored["tasks"][1]["reply"] == "그록 보고: 최신 조건 확인"
 
 
 def test_notify_on_complete_false_skips_summary_request():

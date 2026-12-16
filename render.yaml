@@ -29,6 +29,8 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GROK_API_KEY
+        sync: false
       - key: RELAY_STATE_PATH
         value: /tmp/ai_office_relay_state.json
       - key: RATE_LIMIT_PER_MIN

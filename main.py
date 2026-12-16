@@ -20,9 +20,9 @@ from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel, Field
 
 # --- Agent model -------------------------------------------------------------
-# Five assistants share the room. claude is the head (orchestrator); the others
+# Six assistants share the room. claude is the head (orchestrator); the others
 # are workers that take tasks dispatched by the head.
-AGENTS: tuple[str, ...] = ("claude", "pickle", "muse", "bird", "gemini")
+AGENTS: tuple[str, ...] = ("claude", "pickle", "muse", "bird", "gemini", "grok")
 HEAD_AGENT = "claude"
 AGENT_LABELS = {
     "claude": "클로드",
@@ -30,6 +30,7 @@ AGENT_LABELS = {
     "muse": "메타 뮤즈",
     "bird": "버드",
     "gemini": "제미나이",
+    "grok": "그록",
 }
 AGENT_ROLES = {agent: ("head" if agent == HEAD_AGENT else "worker") for agent in AGENTS}
 WORKER_AGENTS: tuple[str, ...] = tuple(a for a in AGENTS if a != HEAD_AGENT)
@@ -43,17 +44,19 @@ SOURCE_ALIASES = {
     "pickle": "pickle",
     "bird": "bird",
     "gemini": "gemini",
+    "grok": "grok",
     "claude": "claude",
 }
 BROADCAST = "all"
 # Auto meeting order: workers speak first, the head closes with the synthesis.
-MEETING_ORDER: tuple[str, ...] = ("muse", "pickle", "bird", "gemini", "claude")
+MEETING_ORDER: tuple[str, ...] = ("muse", "pickle", "bird", "gemini", "grok", "claude")
 AGENT_KEY_ENVS = {
     "claude": "CLAUDE_API_KEY",
     "pickle": "PICKLE_API_KEY",
     "muse": "MUSE_API_KEY",
     "bird": "BIRD_API_KEY",
     "gemini": "GEMINI_API_KEY",
+    "grok": "GROK_API_KEY",
 }
 
 MAX_ITEMS = 100
@@ -453,7 +456,7 @@ def require_auth(
 
 
 # --- Schemas ---
-SourceType = Literal["web", "agent-room", "agent_room", "muse", "pickle", "bird", "gemini", "claude", "all"]
+SourceType = Literal["web", "agent-room", "agent_room", "muse", "pickle", "bird", "gemini", "grok", "claude", "all"]
 
 
 class GoogleAuthRequest(BaseModel):
