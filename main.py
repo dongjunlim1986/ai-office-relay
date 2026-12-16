@@ -20,15 +20,14 @@ from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel, Field
 
 # --- Agent model -------------------------------------------------------------
-# Six assistants share the room. claude is the head (orchestrator); the others
+# Five assistants share the room. claude is the head (orchestrator); the others
 # are workers that take tasks dispatched by the head.
-AGENTS: tuple[str, ...] = ("claude", "pickle", "muse", "bird", "gemini", "grok")
+AGENTS: tuple[str, ...] = ("claude", "pickle", "muse", "gemini", "grok")
 HEAD_AGENT = "claude"
 AGENT_LABELS = {
     "claude": "클로드",
     "pickle": "피클AI",
     "muse": "메타 뮤즈",
-    "bird": "버드",
     "gemini": "제미나이",
     "grok": "그록",
 }
@@ -42,19 +41,17 @@ SOURCE_ALIASES = {
     "agent_room": "muse",
     "muse": "muse",
     "pickle": "pickle",
-    "bird": "bird",
     "gemini": "gemini",
     "grok": "grok",
     "claude": "claude",
 }
 BROADCAST = "all"
 # Auto meeting order: workers speak first, the head closes with the synthesis.
-MEETING_ORDER: tuple[str, ...] = ("muse", "pickle", "bird", "gemini", "grok", "claude")
+MEETING_ORDER: tuple[str, ...] = ("muse", "pickle", "gemini", "grok", "claude")
 AGENT_KEY_ENVS = {
     "claude": "CLAUDE_API_KEY",
     "pickle": "PICKLE_API_KEY",
     "muse": "MUSE_API_KEY",
-    "bird": "BIRD_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "grok": "GROK_API_KEY",
 }
@@ -456,7 +453,7 @@ def require_auth(
 
 
 # --- Schemas ---
-SourceType = Literal["web", "agent-room", "agent_room", "muse", "pickle", "bird", "gemini", "grok", "claude", "all"]
+SourceType = Literal["web", "agent-room", "agent_room", "muse", "pickle", "gemini", "grok", "claude", "all"]
 
 
 class GoogleAuthRequest(BaseModel):

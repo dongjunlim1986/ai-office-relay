@@ -15,7 +15,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id.apps.googleusercontent.com")
     monkeypatch.setenv("ALLOWED_EMAILS", "owner@example.com")
     monkeypatch.setenv("RATE_LIMIT_PER_MIN", "100")
-    for name in ("DATABASE_URL", "PICKLE_API_KEY", "MUSE_API_KEY", "BIRD_API_KEY"):
+    for name in ("DATABASE_URL", "PICKLE_API_KEY", "MUSE_API_KEY", "GEMINI_API_KEY", "GROK_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     relay._RATE_BUCKETS.clear()
     relay._reset_store_cache()
@@ -102,23 +102,23 @@ def test_auto_meeting_4_turns_and_duplicate_reply_guard():
     assert dup1.json()["duplicate"] is True
     assert dup1.json()["next_item"] is None
 
-    # Reply Turn 2 (pickle) -> queues Turn 3 (bird: the five assistants rotate)
+    # Reply Turn 2 (pickle) -> queues Turn 3 (gemini: the workers rotate, then the head)
     rep2 = client.post("/api/muse-chat/reply", json={"id": t2["id"], "reply": "피클 2안입니다."}, headers=API_HEADERS)
     t3 = rep2.json()["next_item"]
-    assert t3["source"] == "bird"
+    assert t3["source"] == "gemini"
     assert t3["turn_index"] == 3
     assert t3["turns_left"] == 1
     assert "피클 2안입니다." in t3["message"]
 
-    # Reply Turn 3 (bird) -> queues Turn 4 (gemini)
-    rep3 = client.post("/api/muse-chat/reply", json={"id": t3["id"], "reply": "버드 3안입니다."}, headers=API_HEADERS)
+    # Reply Turn 3 (gemini) -> queues Turn 4 (grok)
+    rep3 = client.post("/api/muse-chat/reply", json={"id": t3["id"], "reply": "제미나이 3안입니다."}, headers=API_HEADERS)
     t4 = rep3.json()["next_item"]
-    assert t4["source"] == "gemini"
+    assert t4["source"] == "grok"
     assert t4["turn_index"] == 4
     assert t4["turns_left"] == 0
 
     # Reply Turn 4 -> meeting ends (next_item is None)
-    rep4 = client.post("/api/muse-chat/reply", json={"id": t4["id"], "reply": "제미나이 4안입니다."}, headers=API_HEADERS)
+    rep4 = client.post("/api/muse-chat/reply", json={"id": t4["id"], "reply": "그록 4안입니다."}, headers=API_HEADERS)
     assert rep4.json()["next_item"] is None
 
     feed = client.get("/api/agent-chat/feed", headers=API_HEADERS).json()["items"]

@@ -25,8 +25,6 @@ services:
         sync: false
       - key: MUSE_API_KEY
         sync: false
-      - key: BIRD_API_KEY
-        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GROK_API_KEY
