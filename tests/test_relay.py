@@ -126,6 +126,65 @@ def test_auto_meeting_4_turns_and_duplicate_reply_guard():
     assert all(x["status"] == "done" for x in feed)
 
 
+def test_reset_clears_feed_and_jobs():
+    sent = client.post("/api/relay/send", json={"message": "남겨둘 메시지"}, headers=API_HEADERS)
+    assert sent.status_code == 200
+    dispatched = client.post(
+        "/api/relay/dispatch", json={"message": "할 일", "targets": ["pickle"]}, headers=API_HEADERS
+    )
+    assert dispatched.status_code == 200
+
+    assert client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 1
+    assert client.get("/api/relay/pending", headers=API_HEADERS).json()["count"] == 2
+
+    reset = client.post("/api/relay/reset", headers=API_HEADERS)
+    assert reset.status_code == 200
+    assert reset.json() == {"ok": True, "cleared": True}
+
+    assert client.get("/api/relay/feed", headers=API_HEADERS).json()["items"] == []
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 0
+    assert client.get("/api/relay/pending", headers=API_HEADERS).json()["count"] == 0
+
+    # A second reset on an already empty room is still fine.
+    assert client.post("/api/relay/reset", headers=API_HEADERS).json() == {"ok": True, "cleared": True}
+
+
+def test_reset_requires_auth_and_refuses_worker_key(monkeypatch):
+    monkeypatch.setenv("PICKLE_API_KEY", "pickle-worker-key-for-tests-only")
+    worker_headers = {"X-API-Key": "pickle-worker-key-for-tests-only"}
+
+    # Seeded work must survive a rejected reset attempt.
+    assert client.post("/api/relay/send", json={"message": "보존 확인"}, headers=API_HEADERS).status_code == 200
+
+    assert client.post("/api/relay/reset").status_code == 401
+    assert client.post("/api/relay/reset", headers={"X-API-Key": "wrong-key"}).status_code == 401
+    assert client.post("/api/relay/reset", headers=worker_headers).status_code == 403
+
+    assert len(client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]) == 1
+
+
+def test_reset_clears_sql_db_store(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'relay.db'}")
+    relay._reset_store_cache()
+
+    assert client.get("/health").json()["storage"] == "sqlite"
+    assert client.post("/api/relay/send", json={"message": "DB에 남는 메시지"}, headers=API_HEADERS).status_code == 200
+    assert client.post(
+        "/api/relay/dispatch", json={"message": "DB 할 일", "targets": ["muse"]}, headers=API_HEADERS
+    ).status_code == 200
+    assert client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]
+
+    reset = client.post("/api/relay/reset", headers=API_HEADERS)
+    assert reset.status_code == 200
+    assert reset.json() == {"ok": True, "cleared": True}
+
+    # Read back through a newly built store (no cache) to prove the tables are empty.
+    relay._reset_store_cache()
+    assert client.get("/api/relay/feed", headers=API_HEADERS).json()["items"] == []
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 0
+
+
 def test_rate_limit_returns_429(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MIN", "3")
     relay._RATE_BUCKETS.clear()

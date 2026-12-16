@@ -1016,6 +1016,25 @@ def agent_chat_feed(auth: dict = Depends(require_auth)):
     return {"ok": True, "items": items}
 
 
+# --- Relay reset ---
+@app.post("/api/relay/reset")
+def reset_relay(auth: dict = Depends(require_auth)):
+    """Wipe every relay item and job so the room starts empty.
+
+    Same permission as dispatch: the shared key, a web session or the head key.
+    A worker key is refused with 403. The store cache is dropped afterwards so the
+    next read is served from a freshly opened backend instead of stale state.
+    """
+    _require_head(auth)
+    with _LOCK:
+        store = _store()
+        store.save([])
+        store.save_jobs([])
+    _reset_store_cache()
+    _log("relay store cleared via /api/relay/reset")
+    return {"ok": True, "cleared": True}
+
+
 # --- Head orchestration API ---
 @app.post("/api/relay/dispatch")
 @app.post("/api/relay/orchestrate")
