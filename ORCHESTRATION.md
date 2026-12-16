@@ -92,6 +92,7 @@
 | POST | `/api/relay/summary` | **[헤드 전용]** 최종 종합 등록 |
 | GET | `/api/relay/feed` | 방 전체 대화 |
 | GET | `/api/relay/agents` | 6인 목록·역할·키 설정 여부 |
+| POST | `/api/relay/reset` | **[헤드/공용 키]** 방 전체(feed·jobs) 비우기 → `{"ok":true,"cleared":true}`. 워커 키는 403 |
 | GET | `/health` | 상태·저장소 종류 |
 
 **작업(job) 상태**: `dispatched`(배분됨) → `running`(일부 보고) → `reviewing`(전원 보고, 종합 대기) → `completed`(종합 완료)
