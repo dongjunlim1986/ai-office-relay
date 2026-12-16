@@ -15,6 +15,20 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      # Neon DB (PostgreSQL). Empty -> JSON file fallback (RELAY_STATE_PATH)
+      - key: DATABASE_URL
+        sync: false
+      # Per-assistant keys: each key can only act as its own source
+      - key: CLAUDE_API_KEY
+        sync: false
+      - key: PICKLE_API_KEY
+        sync: false
+      - key: MUSE_API_KEY
+        sync: false
+      - key: BIRD_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
       - key: RELAY_STATE_PATH
         value: /tmp/ai_office_relay_state.json
       - key: RATE_LIMIT_PER_MIN
