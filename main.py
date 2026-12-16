@@ -1035,6 +1035,64 @@ def reset_relay(auth: dict = Depends(require_auth)):
     return {"ok": True, "cleared": True}
 
 
+# --- Relay deletion (single job / single item) ---
+@app.delete("/api/relay/jobs/{job_id}")
+def delete_job(job_id: str, auth: dict = Depends(require_auth)):
+    """Remove one dispatched job together with every item it created.
+
+    Same permission as reset: the shared key, a web session or the head key.
+    Items are matched by job_id or by batch_id (a dispatch stamps both), so the
+    worker tasks, the summary request and the posted summary go with the job.
+    """
+    _require_head(auth)
+    with _LOCK:
+        jobs = _load_jobs()
+        job = next((j for j in jobs if j.get("id") == job_id), None)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        task_item_ids = {t.get("item_id") for t in (job.get("tasks") or []) if t.get("item_id")}
+        _save_jobs([j for j in jobs if j.get("id") != job_id])
+        items = _load_items()
+        remaining = [
+            x
+            for x in items
+            if x.get("job_id") != job_id
+            and x.get("batch_id") != job_id
+            and x.get("id") not in task_item_ids
+        ]
+        deleted_items = len(items) - len(remaining)
+        _save_items(remaining)
+    _reset_store_cache()
+    _log(f"job {job_id} deleted via /api/relay/jobs (items: {deleted_items})")
+    return {"ok": True, "deleted_job": job_id, "deleted_items": deleted_items}
+
+
+@app.delete("/api/relay/items/{item_id}")
+def delete_item(item_id: str, auth: dict = Depends(require_auth)):
+    """Remove one feed item. A job task pointing at it is dropped from its job."""
+    _require_head(auth)
+    with _LOCK:
+        items = _load_items()
+        target = next((x for x in items if x.get("id") == item_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="Item not found")
+        _save_items([x for x in items if x.get("id") != item_id])
+        job_id = target.get("job_id")
+        if job_id and target.get("kind") == "task":
+            jobs = _load_jobs()
+            job = next((j for j in jobs if j.get("id") == job_id), None)
+            if job is not None:
+                tasks = job.get("tasks") or []
+                left = [t for t in tasks if t.get("item_id") != item_id]
+                if len(left) != len(tasks):
+                    job["tasks"] = left
+                    job["updated_at"] = _now_iso()
+                    _save_jobs(jobs)
+    _reset_store_cache()
+    _log(f"item {item_id} deleted via /api/relay/items")
+    return {"ok": True, "deleted_item": item_id}
+
+
 # --- Head orchestration API ---
 @app.post("/api/relay/dispatch")
 @app.post("/api/relay/orchestrate")

@@ -93,6 +93,8 @@
 | GET | `/api/relay/feed` | 방 전체 대화 |
 | GET | `/api/relay/agents` | 6인 목록·역할·키 설정 여부 |
 | POST | `/api/relay/reset` | **[헤드/공용 키]** 방 전체(feed·jobs) 비우기 → `{"ok":true,"cleared":true}`. 워커 키는 403 |
+| DELETE | `/api/relay/jobs/{id}` | **[헤드/공용 키]** 작업 1건 + 그 작업이 만든 항목(job_id·batch_id) 삭제 → `{"ok":true,"deleted_job":id,"deleted_items":n}`. 없으면 404 |
+| DELETE | `/api/relay/items/{id}` | **[헤드/공용 키]** 항목(메시지·태스크) 1건 삭제, 연결된 job task는 목록에서 제거 → `{"ok":true,"deleted_item":id}`. 없으면 404 |
 | GET | `/health` | 상태·저장소 종류 |
 
 **작업(job) 상태**: `dispatched`(배분됨) → `running`(일부 보고) → `reviewing`(전원 보고, 종합 대기) → `completed`(종합 완료)

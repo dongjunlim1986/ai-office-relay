@@ -185,6 +185,103 @@ def test_reset_clears_sql_db_store(monkeypatch, tmp_path):
     assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 0
 
 
+def test_delete_job_removes_job_and_its_items():
+    dispatched = client.post(
+        "/api/relay/dispatch",
+        json={"message": "주말 나들이 조사", "title": "나들이", "targets": ["pickle", "muse"]},
+        headers=API_HEADERS,
+    )
+    assert dispatched.status_code == 200
+    job = dispatched.json()["job"]
+    # One unrelated instruction must survive the job deletion.
+    assert client.post("/api/relay/send", json={"message": "남길 메시지"}, headers=API_HEADERS).status_code == 200
+    assert len(client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]) == 3
+
+    res = client.delete(f"/api/relay/jobs/{job['id']}", headers=API_HEADERS)
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "deleted_job": job["id"], "deleted_items": 2}
+
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 0
+    left = client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]
+    assert len(left) == 1
+    assert left[0]["message"] == "남길 메시지"
+    assert client.get("/api/relay/pending", headers=API_HEADERS).json()["count"] == 1
+
+    # Deleting the same job again is a 404, not a silent success.
+    assert client.delete(f"/api/relay/jobs/{job['id']}", headers=API_HEADERS).status_code == 404
+
+
+def test_delete_item_removes_only_that_item_and_drops_job_task():
+    dispatched = client.post(
+        "/api/relay/dispatch", json={"message": "할 일", "targets": ["pickle"]}, headers=API_HEADERS
+    )
+    assert dispatched.status_code == 200
+    job = dispatched.json()["job"]
+    task_item = dispatched.json()["items"][0]
+    sent = client.post("/api/relay/send", json={"message": "남길 메시지"}, headers=API_HEADERS).json()["item"]
+
+    res = client.delete(f"/api/relay/items/{task_item['id']}", headers=API_HEADERS)
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "deleted_item": task_item["id"]}
+
+    feed = client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]
+    assert [x["id"] for x in feed] == [sent["id"]]
+
+    # The job itself stays, but the deleted task is no longer in its pipeline.
+    job_after = client.get(f"/api/relay/jobs/{job['id']}", headers=API_HEADERS).json()["job"]
+    assert job_after["tasks"] == []
+
+    # Deleting an instruction item does not touch jobs.
+    assert client.delete(f"/api/relay/items/{sent['id']}", headers=API_HEADERS).status_code == 200
+    assert client.get("/api/relay/feed", headers=API_HEADERS).json()["items"] == []
+    assert client.get(f"/api/relay/jobs/{job['id']}", headers=API_HEADERS).status_code == 200
+    assert client.delete(f"/api/relay/items/{sent['id']}", headers=API_HEADERS).status_code == 404
+    assert client.delete("/api/relay/items/msg-doesnotexist", headers=API_HEADERS).status_code == 404
+
+
+def test_delete_requires_auth_and_refuses_worker_key(monkeypatch):
+    monkeypatch.setenv("PICKLE_API_KEY", "pickle-worker-key-for-tests-only")
+    worker_headers = {"X-API-Key": "pickle-worker-key-for-tests-only"}
+
+    dispatched = client.post(
+        "/api/relay/dispatch", json={"message": "보존 대상", "targets": ["pickle"]}, headers=API_HEADERS
+    )
+    job = dispatched.json()["job"]
+    item_id = dispatched.json()["items"][0]["id"]
+
+    job_path = f"/api/relay/jobs/{job['id']}"
+    item_path = f"/api/relay/items/{item_id}"
+    for path in (job_path, item_path):
+        assert client.delete(path).status_code == 401
+        assert client.delete(path, headers={"X-API-Key": "wrong-key"}).status_code == 401
+        assert client.delete(path, headers=worker_headers).status_code == 403
+
+    # Rejected attempts must leave the room untouched.
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 1
+    assert len(client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]) == 1
+
+
+def test_delete_job_on_sql_db_store(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'relay.db'}")
+    relay._reset_store_cache()
+    assert client.get("/health").json()["storage"] == "sqlite"
+
+    job = client.post(
+        "/api/relay/dispatch", json={"message": "DB 삭제", "targets": ["muse"]}, headers=API_HEADERS
+    ).json()["job"]
+    assert client.post("/api/relay/send", json={"message": "DB 남길 메시지"}, headers=API_HEADERS).status_code == 200
+
+    res = client.delete(f"/api/relay/jobs/{job['id']}", headers=API_HEADERS)
+    assert res.status_code == 200
+    assert res.json()["deleted_items"] == 1
+
+    # Read back through a freshly built store to prove the rows are gone in the DB.
+    relay._reset_store_cache()
+    assert client.get("/api/relay/jobs", headers=API_HEADERS).json()["count"] == 0
+    left = client.get("/api/relay/feed", headers=API_HEADERS).json()["items"]
+    assert [x["message"] for x in left] == ["DB 남길 메시지"]
+
+
 def test_rate_limit_returns_429(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MIN", "3")
     relay._RATE_BUCKETS.clear()
